@@ -1,0 +1,5 @@
+# Cache của graft (trình index code)
+graft/
+
+# macOS Finder
+.DS_Store
