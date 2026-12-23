@@ -111,7 +111,8 @@ Bộ test chỉ có giá trị khi rớt đúng lúc. Chạy đối chứng khi 
 hoặc khi người dùng yêu cầu:
 
 - Stack có công tắc bật lỗi cài sẵn (ví dụ một biến env của compose): chạy lại phạm vi với công tắc
-  bật. Case chạm tới hành vi bị lỗi phải **rớt**. Bật công tắc là đổi env của stack, nên hỏi người dùng
+  bật. Case chạm tới hành vi bị lỗi phải **rớt**. Bật công tắc là đổi env của stack (sửa file env rồi
+  `up`: tools chỉ đọc biến, không có cờ ghi đè), nên hỏi người dùng
   trước (`round.md` Rule 1), trừ khi họ chính là người yêu cầu đối chứng.
 - Spec mới, không có công tắc: tạm đổi một kỳ vọng sang giá trị sai, chạy, xác nhận spec rớt, rồi
   trả lại. Spec vẫn đạt thì assertion của nó chưa đủ mạnh.
@@ -131,7 +132,7 @@ Nội dung đủ 7 mục của `round.md` Rule 7, ghi vào `round.json` như sau
 
 | Mục | Nơi ghi |
 |---|---|
-| 1. Code đang chạy | `code`; thêm `status` (file JSON của `status`) để tools tự điền stack, nhánh, commit, biến, dịch vụ |
+| 1. Code đang chạy | `code`; thêm `status` (file JSON của `status`) để tools tự điền stack, nhánh, commit, dữ liệu, variant, dịch vụ, app |
 | 2. Dữ liệu test | `data`: `source`, `recreated` |
 | 3. Kết quả cổng | `gate`: `passed`; `file` là JSON của cổng, `again` là các lần chạy cổng khác |
 | 4. Số case chạy, đạt, rớt, bị chặn, bỏ qua; lỗi có sẵn | tools tính từ `runs`; case không chạy ghi ở `not_run`, lỗi có sẵn ở `preexisting` và `analysis` |

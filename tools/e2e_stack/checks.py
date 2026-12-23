@@ -1,8 +1,8 @@
 """Cổng: mỗi phép kiểm tra in một dòng; một dòng FAIL đang chặn là vòng bị chặn.
 
-Dòng có sẵn: `data` (stack đang ở dữ liệu test), `services` (hạ tầng chạy và healthy), `env` (biến trong
-state đã tới container). Các dòng còn lại khai báo trong manifest: var (env của container), sql, http,
-host, shell/command trong container.
+Dòng có sẵn: `data` (stack đang ở dữ liệu test), `services` (hạ tầng chạy và healthy), `env` (container
+đang chạy khớp env của stack ở biến của variant, của dataset), `variant` (variant đang bật). Các dòng
+còn lại khai báo trong manifest: var (env của container), sql, http, host, shell/command trong container.
 """
 
 import json
@@ -238,24 +238,38 @@ def services_line(stack):
     )
 
 
-def state_line(stack):
-    """Biến ghi trong state đã tới container đang chạy chưa."""
-    if not stack.overrides:
+def env_line(stack):
+    """Container đang chạy còn đúng với env của stack ở những biến định nghĩa variant hay dataset không.
+
+    So với model compose đã nội suy theo env hiện tại (shell > `.env` > mặc định): đổi env của stack rồi
+    chỉ chạy `gate` thì container chưa được tạo lại, dòng này FAIL."""
+    keys = set(stack.dataset_env)
+    for spec in stack.variants.values():
+        keys.update(spec["env"])
+    if not keys:
         return None
-    stale = []
-    for c in lifecycle.containers(stack):
-        if c["state"] != "running":
-            continue
-        for key, want in stack.overrides.items():
-            if key in c["env"] and c["env"][key] != want:
-                stale.append("%s: %s=%s" % (c["service"], key, mask(c["env"][key], key)))
-    shown = ", ".join("%s=%s" % (k, mask(v, k)) for k, v in sorted(stack.overrides.items()))
+    found = lifecycle.containers(stack)
+    stale, shown = [], set()
+    for service, spec in stack.services.items():
+        declared = spec.get("env") or {}
+        for key in sorted(keys):
+            if declared.get(key) is None:
+                continue  # service không nhận biến này
+            want = str(declared[key])
+            shown.add("%s=%s" % (key, mask(want, key)))
+            for c in lifecycle.by_service(stack, found).get(service) or []:
+                if c["state"] != "running" or c["env"].get(key) == want:
+                    continue
+                actual = c["env"].get(key)
+                stale.append("%s: %s=%s" % (service, key, mask(actual, key)) if actual is not None else "%s: chưa có %s" % (service, key))
+    if not shown:
+        return None  # biến chỉ dùng để nội suy, không đi vào container nào
     if stale:
         return line(
             "env",
             "env",
             False,
-            "container chưa nhận biến của state (%s): %s" % (shown, "; ".join(stale)),
+            "container chưa nhận cấu hình từ env của stack (%s): %s" % (", ".join(sorted(shown)), "; ".join(stale)),
             "chạy `tools/stack %s up` hoặc `start` để tạo lại container" % stack.name,
         )
-    return line("env", "env", True, "state: %s" % shown)
+    return line("env", "env", True, ", ".join(sorted(shown)))

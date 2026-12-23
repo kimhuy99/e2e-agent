@@ -16,7 +16,7 @@ Chạy từ gốc repo. `sample` là stack mặc định: `tools/stack up` nghĩ
 | Bước của vòng (`tester/rules/round.md`) | Lệnh | Làm gì |
 | --- | --- | --- |
 | 1 Chốt code đang chạy | `status` | Nhánh, commit; image có cũ hơn commit không; source mount từ đâu |
-| 2 Định hướng | `status` (thêm `--json` để máy đọc), `info` | Service nào đang chạy, ở dữ liệu nào, biến nào đang ghi trong state |
+| 2 Định hướng | `status` (thêm `--json` để máy đọc), `info` | Service nào đang chạy, ở dữ liệu nào, variant nào đang bật |
 | 3 Dữ liệu test, build | `switch <dataset> --yes`, `build` | `switch` chỉ với stack dùng chung instance; `build` lần đầu hoặc sau khi đổi compose, env, Dockerfile |
 | 4 Dữ liệu mới | `reset` | Tạo lại dữ liệu test theo manifest, rồi kiểm dữ liệu nền |
 | 5 Cổng | `gate` | Mỗi dòng một phép kiểm tra; `FAIL` là bị chặn (mã thoát 1) |
@@ -42,7 +42,7 @@ liệt kê tuỳ chọn của lệnh đó.
 
 | Lệnh | Ý nghĩa |
 | --- | --- |
-| `up [--build] [--yes] [--variant TÊN] [--env K=V]` | Cả bước 3–6 của một vòng (xem trên) |
+| `up [--build] [--yes]` | Cả bước 3–6 của một vòng (xem trên) |
 | `status [--json]` | Stack đang chạy gì, trên dữ liệu nào |
 | `info` | Thẻ stack: nhóm, app, dữ liệu, cổng, variant, lệnh riêng, điểm quan sát |
 | `gate [--json]` | Cổng. Mã thoát 1 khi bị chặn |
@@ -54,7 +54,6 @@ liệt kê tuỳ chọn của lệnh đó.
 | `logs <service> [--tail N] [-f]` | Xem log; mặc định 150 dòng cuối rồi thoát |
 | `exec <service> -- <lệnh>` | Chạy lệnh trong container đang chạy; mã thoát là mã của lệnh |
 | `run <tên>` | Chạy một lệnh riêng khai báo trong manifest |
-| `env [--env K=V] [--variant TÊN] [--unset K] [--default]` | Xem hoặc đổi biến ghi trong state |
 | `report [VÒNG] [--open]` | Dựng báo cáo HTML của một vòng E2E từ `round.json`; chép bản mới nhất vào `e2e-results/latest/` |
 | `down [--volumes] [--yes]` | Tắt và gỡ container; image và volume còn nguyên |
 | `doctor` | Kiểm Python, Docker, Compose, manifest, thư mục state |
@@ -118,7 +117,7 @@ x-e2e:
 | `apps` | `<service>: {url, health, expect, timeout}`. `url` bắt buộc: địa chỉ app trên máy host |
 | `gate.services` | Nhóm hoặc service phải đang chạy và healthy lúc qua cổng. Mặc định `[infra]` |
 | `gate.checks` | Các phép kiểm tra thêm ở cổng |
-| `variants` | `<tên>: {description, env}`: bộ biến đặt tên sẵn, ghi vào state bằng `--variant` |
+| `variants` | `<tên>: {description, env}`: chế độ chạy đặt tên sẵn. Đang bật khi biến của stack khớp `env`; công tắc nằm trong env của stack |
 | `commands` | `<tên>: {description, steps}`: lệnh riêng, chạy bằng `run <tên>` |
 | `hooks` | `up`, `build`, `reset` với `before` và `after`: danh sách bước chạy quanh lệnh có sẵn |
 | `observe` | Điểm quan sát: `{name, url}` hoặc `{name, service, shell}` / `command` / `sql`, kèm `note` |
@@ -155,7 +154,7 @@ cổng, đổi `WEB_PORT` trong `.env` vẫn đúng.
 Với `shared`, khai báo thêm:
 
 - `data.current`: cách đọc dataset mà stack **đang chạy**: `{service: app, var: APP_DB}`, `{sql: …}`, hoặc `{service, shell}` / `command`.
-- `data.datasets.<tên>`: `description`, `test: true|false`, `equals` hoặc `matches` (regex) để nhận diện, `env` là biến compose sẽ ghi vào state khi chuyển sang.
+- `data.datasets.<tên>`: `description`, `test: true|false`, `equals` hoặc `matches` (regex) để nhận diện, `env` là biến compose của dataset đó, container nhận khi chuyển sang.
 
 Dataset đọc được từ chính container, nên ai đó bật stack tay bằng `docker compose` rồi quay lại
 dữ liệu dev thì cổng vẫn bắt được.
@@ -188,7 +187,7 @@ và gọi bằng bước `run`, để nó không chặn `--wait`.
 | `data` | Stack đang ở dữ liệu test (với `shared`: đọc và nhận diện dataset) |
 | `services` | Mọi service của `gate.services` đang chạy, và healthy nếu có healthcheck |
 | `data.verify` | Dữ liệu nền có mặt (các phép kiểm tra khai báo ở `data.verify`) |
-| `env` | Biến ghi trong state đã tới container đang chạy (chỉ khi state có biến) |
+| `env` | Container đang chạy khớp env của stack ở biến của variant và biến của dataset (khi stack có thứ để so) |
 | `variant` | Variant đang bật, tính theo giá trị hiệu lực: bản lưu cổng tự nói ra vòng chạy ở chế độ nào |
 
 Cổng còn chạy lại **giữa vòng**: đầu mỗi lần chạy bộ Playwright, hoặc sau khi tắt bật lại stack. Lúc đó dữ liệu
@@ -231,27 +230,30 @@ Dùng `local` cả với giá trị đọc từ DB (credential của vendor): tr
 
 ## Biến và variant
 
-Thứ tự ưu tiên: **state** > biến export trong shell > `.env` của stack > mặc định trong compose.
+Thứ tự ưu tiên: biến của dataset đang chọn (stack dùng chung instance) > biến export trong shell > `.env`
+của stack (`compose.env_files`) > mặc định trong compose.
 
-State nằm ở `tools/.state/<project>.env`, không commit. Nó ghi lựa chọn đã chốt nên mọi lệnh sau đều
-dùng cùng một cấu hình, không phụ thuộc biến export tình cờ. Container chỉ nhận cấu hình mới ở lệnh
-`up` hoặc `start` kế tiếp; `gate` có dòng `env` báo nếu container chưa nhận.
+Tools **chỉ đọc biến, không ghi đè**: không có lệnh hay cờ nào thêm biến vào stack. Muốn đổi cấu hình thì
+sửa env của stack, rồi chạy `up` hoặc `start`: container chỉ nhận cấu hình mới ở lệnh kế tiếp. Đổi env
+rồi chỉ chạy `gate` thì dòng `env` của cổng FAIL và nhắc tạo lại container.
+
+State ở `tools/.state/<project>.env` (không commit) chỉ ghi dataset đang chọn của stack dùng chung instance.
+
+`variants` trong manifest đặt tên cho từng chế độ chạy. Variant đang bật khi mọi biến của nó khớp giá trị
+hiệu lực của stack. `status`, `gate` và tóm tắt của `up` đều nêu variant đang bật, để bản lưu cổng và báo
+cáo tự nói ra vòng chạy ở chế độ nào. Với sample:
 
 ```bash
-tools/stack up --variant bugs-on --yes      # đối chứng: bật chế độ lỗi cài sẵn của sample
-tools/stack up --env SAMPLE_BUGS=off --yes  # ghi đè từng biến; --env K= để gỡ
-tools/stack env                             # xem state
-tools/stack env --default                   # xoá mọi biến, quay về .env và mặc định
+# 1. đối chứng: ghi SAMPLE_BUGS=on vào sample/.env rồi dựng lại vòng; cổng và báo cáo nêu `bugs-on`
+tools/stack up --yes
+# 2. xong đối chứng: trả sample/.env về SAMPLE_BUGS=off rồi dựng lại vòng thường
+tools/stack up --yes
 ```
-
-`--variant` cũng nhận được ở `start` và `env`. `status`, `gate` và tóm tắt của `up` đều nêu variant đang
-bật, tính theo **giá trị hiệu lực** (kể cả biến đặt trong `.env` của stack), để báo cáo ghi đúng vòng chạy
-ở chế độ nào.
 
 ## Báo cáo HTML của một vòng
 
 `tools/stack <stack> report [VÒNG]` dựng báo cáo của một vòng E2E: **một file HTML offline**, gộp mọi lần chạy của
-vòng. Đầu trang là KPI và kết quả từng lần chạy, cạnh đó là hồ sơ vòng (stack, code, dữ liệu, biến, cổng); tiếp theo
+vòng. Đầu trang là KPI và kết quả từng lần chạy, cạnh đó là hồ sơ vòng (stack, code, dữ liệu, variant, cổng); tiếp theo
 là chuỗi cổng và các bước chuẩn bị, danh sách kịch bản theo nhóm với chip `Lần 1 / Lần 2`, và card từng kịch bản
 (timeline `test.step`, lỗi, ảnh chụp). Không tải CSS/JS từ mạng; mở được bằng `file://`.
 
@@ -297,7 +299,7 @@ runner không biết.
 | `command` | Lệnh chính của vòng, hiện ở đầu báo cáo |
 | `gate` | **Bắt buộc** `passed`. `file`: output của `gate --json` → bảng từng dòng. `again`: output của những lần chạy cổng khác trong vòng |
 | `data` | **Bắt buộc** `source`, `recreated` (đã tạo lại dữ liệu trong vòng) |
-| `status` | File JSON của `status` → stack, nhánh và commit, dữ liệu, biến, variant, dịch vụ, app đi thẳng vào hồ sơ vòng |
+| `status` | File JSON của `status` → stack, nhánh và commit, dữ liệu, variant đang bật, dịch vụ, app đi thẳng vào hồ sơ vòng |
 | `code` | `branch`, `commit`, `detail`: code đang chạy |
 | `dossier` | Các nhóm dòng do agent viết: `[{title, rows: [[nhãn, giá trị], …]}]` |
 | `pipeline` | Chuỗi bước của vòng: `[{name, ok, detail, file}]`. Mặc định: cổng rồi từng lần chạy |
@@ -367,7 +369,7 @@ khi mọi kịch bản đạt cả các lần.
 | Service không có healthcheck | Compose coi `running` là đủ. Thêm healthcheck bằng một file overlay ở `compose.files` |
 | Chạy không có terminal mà quên `--yes` | Tools dừng với mã 2 và nêu cần `--yes` |
 | Đọc mã thoát sau dấu `\|` | `$?` là của lệnh cuối trong chuỗi; zsh dùng `${pipestatus[1]}` |
-| Đổi `.env` hoặc state rồi chỉ chạy `gate` | Container chưa tạo lại; chạy `up` hoặc `start` |
+| Đổi env của stack rồi chỉ chạy `gate` | Container chưa tạo lại (cổng báo ở dòng `env`); chạy `up` hoặc `start` |
 | Image cũ hơn commit (`status` báo) | `up --build`, hoặc bật `compose.build_on_up` |
 | Hai stack cùng một compose project | State và container là chung; đổi `compose.project` |
 

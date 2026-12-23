@@ -47,8 +47,8 @@ class Stack:
     db: dict = field(default_factory=dict)
     services: dict = field(default_factory=dict)
     volumes: dict = field(default_factory=dict)
-    overrides: dict = field(default_factory=dict)
     dataset: str = ""
+    dataset_env: dict = field(default_factory=dict)  # `env` của dataset đang chọn: chỉ stack dùng chung instance mới có
     verbose: bool = False
 
     @property
@@ -229,7 +229,7 @@ def normalize(raw, manifest, p):
         S.unknown(spec, ("description", "env"), key, p)
         env = S.mapping(spec.get("env"), key + ".env", p)
         if not env:
-            p.add(key + ".env", "cần ít nhất một biến compose sẽ ghi vào state")
+            p.add(key + ".env", "cần ít nhất một biến của stack để nhận diện variant")
         if any(not isinstance(v, (str, int)) or isinstance(v, bool) for v in env.values()):
             p.add(key + ".env", "giá trị phải là chuỗi hoặc số")
         stack.variants[str(name)] = {
@@ -339,6 +339,7 @@ def attach(stack, model, p):
             "healthcheck": bool(spec.get("healthcheck")),
             "build": bool(spec.get("build")),
             "image": str(spec.get("image") or ""),
+            "env": {str(k): v for k, v in (spec.get("environment") or {}).items()},  # đã nội suy theo env hiện tại của stack
             "ports": ports,
             "volumes": [str(v["source"]) for v in spec.get("volumes") or [] if v.get("type") == "volume"],
         }
@@ -406,8 +407,9 @@ def load(target=None, verbose=False):
     stack.verbose = verbose
     model = compose_config(stack)
     stack.project = stack.project or str(model.get("name") or stack.name)
-    stack.overrides, stack.dataset = state.load(stack.project)
-    if stack.overrides:
+    stack.dataset = state.load(stack.project)
+    stack.dataset_env = dict((stack.data["datasets"].get(stack.dataset) or {}).get("env") or {})
+    if stack.dataset_env:
         model = compose_config(stack)
     attach(stack, model, problems)
     problems.raise_if_any(path)

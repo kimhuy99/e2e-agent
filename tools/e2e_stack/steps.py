@@ -44,7 +44,7 @@ def host_run(argv, cwd, env, timeout=None):
 
 def host_env(stack):
     env = dict(os.environ)
-    env.update(stack.overrides)
+    env.update(stack.dataset_env)
     env.update(E2E_STACK=stack.name, E2E_PROJECT=stack.project, E2E_STACK_DIR=str(stack.dir))
     return env
 

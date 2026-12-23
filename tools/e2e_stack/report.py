@@ -317,7 +317,7 @@ def _gate(round_dir, spec):
 
 
 def _status(round_dir, spec):
-    """Các dòng hồ sơ đọc từ file JSON của `status`: stack, code, dữ liệu, biến, dịch vụ, app."""
+    """Các dòng hồ sơ đọc từ file JSON của `status`: stack, code, dữ liệu, variant, dịch vụ, app."""
     if not spec.get("status"):
         return []
     data = _json(_path(round_dir, _text(spec["status"], "status")), "status")
@@ -328,8 +328,6 @@ def _status(round_dir, spec):
     if code:
         rows.append(("Code", "%s @ %s%s" % (code.get("branch") or "?", code.get("commit") or "?", " · %s file đổi chưa commit" % code["dirty"] if code.get("dirty") else "")))
     rows.append(("Dữ liệu", "%s · nguồn %s%s" % (stack.get("data_mode") or "?", stack.get("source") or "?", " · dataset %s" % stack["dataset"] if stack.get("dataset") else "")))
-    overrides = data.get("overrides") or {}
-    rows.append(("Biến ghi đè", ", ".join("%s=%s" % pair for pair in sorted(overrides.items())) or "không có"))
     variants = data.get("variants") or []
     if variants:
         rows.append(("Variant đang bật", ", ".join(str(v) for v in variants)))

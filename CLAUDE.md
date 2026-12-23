@@ -11,7 +11,7 @@ Repo này là một agent AI chuyên dụng để E2E test: build stack trên Do
 `tools/stack` dựng và điều khiển stack trên Docker. Chạy từ gốc repo; `sample` là stack mặc định nên có thể bỏ tên. Tài liệu đầy đủ và cách khai báo stack khác: `tools/README.md`.
 
 - `tools/stack up [--yes]`: chuẩn bị một vòng E2E: build nếu cần → tạo lại dữ liệu test → cổng → worker → app → warm.
-- `tools/stack status [--json]`: service nào đang chạy, code và dữ liệu nào, biến nào đang ghi trong state.
+- `tools/stack status [--json]`: service nào đang chạy, code và dữ liệu nào, variant nào đang bật.
 - `tools/stack gate [--json]`: cổng; mã thoát 1 là bị chặn.
 - `tools/stack reset [--fresh]`: tạo lại dữ liệu test rồi kiểm dữ liệu nền.
 - `tools/stack start [infra|worker|app|<service>]`, `tools/stack stop [...]`: bật, tắt theo nhóm; `start` không build lại image.
@@ -19,7 +19,8 @@ Repo này là một agent AI chuyên dụng để E2E test: build stack trên Do
 - `tools/stack logs <service>`, `tools/stack exec <service> -- <lệnh>`: xem log, chạy lệnh trong container.
 - `tools/stack info`: thẻ stack (nhóm, app, cổng, variant, điểm quan sát).
 - `tools/stack report [VÒNG] [--open]`: dựng báo cáo HTML của một vòng E2E từ `round.json` trong thư mục vòng; bản mới nhất ở `e2e-results/latest/report.html`.
-- `tools/stack up --variant bugs-on --yes`: đối chứng trên sample với chế độ lỗi cài sẵn.
+- Biến của stack chỉ đọc từ env của stack (`sample/.env`), tools không ghi đè. Đổi env xong thì chạy `up` hoặc `start` để container nhận cấu hình mới.
+- Đối chứng trên sample với chế độ lỗi cài sẵn: ghi `SAMPLE_BUGS=on` vào `sample/.env` rồi `tools/stack up --yes`; xong thì trả về `off` và `up` lại.
 - `tools/test`: kiểm thử của bộ tools.
 - Bộ Playwright của sample, chạy trong `sample/e2e/`: `npm test` (cả bộ), `npm test -- --grep @smoke` (hẹp theo tag hoặc ID case), `npm run test:list`, `npm run test:report`, `npm run typecheck`. Mỗi lần chạy đều qua cổng của stack trước; xem `sample/e2e/README.md`.
 
