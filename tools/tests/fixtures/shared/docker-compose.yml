@@ -1,0 +1,32 @@
+# Stack mẫu nhỏ để kiểm thử `mode: shared` của tools/stack: một instance Postgres chứa cả DB dev lẫn DB test.
+# `app` chỉ in ra DB mà nó trỏ rồi ngủ; biến APP_DB quyết định nó dùng DB nào.
+name: e2e-fixture-shared
+
+# Image postgres khai báo VOLUME: đưa dữ liệu lên tmpfs để `down` dọn sạch, không sót volume ẩn.
+x-tmpfs: &tmpfs
+  tmpfs:
+    - /var/lib/postgresql
+
+services:
+  db:
+    image: postgres:18.7
+    <<: *tmpfs
+    environment:
+      POSTGRES_USER: fixture
+      POSTGRES_PASSWORD: fixture
+      POSTGRES_DB: devdb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U fixture -d devdb"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  app:
+    image: postgres:18.7
+    <<: *tmpfs
+    environment:
+      APP_DB: ${APP_DB:-devdb}
+    command: ["sh", "-c", "echo app on $$APP_DB; exec sleep 3600"]
+    depends_on:
+      db:
+        condition: service_healthy

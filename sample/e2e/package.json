@@ -1,0 +1,16 @@
+{
+  "name": "sample-e2e",
+  "private": true,
+  "description": "Bộ Playwright E2E của stack sample. Luật viết spec: .claude/skills/tester/rules/authoring.md.",
+  "scripts": {
+    "test": "playwright test",
+    "test:list": "playwright test --list",
+    "test:report": "playwright show-report ../e2e-results/playwright-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.20.8",
+    "typescript": "~5.9.3"
+  }
+}

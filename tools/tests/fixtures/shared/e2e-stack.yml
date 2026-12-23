@@ -1,0 +1,80 @@
+# Ví dụ về `mode: shared`: stack dùng chung một instance với dữ liệu dev.
+# Dùng trong kiểm thử của tools (tools/tests/test_integration.py) và làm mẫu cho stack thật cùng loại.
+x-e2e:
+  name: shared
+  description: "Fixture: một instance Postgres với devdb (dữ liệu dev) và e2edb (dữ liệu test)."
+
+  compose:
+    # Nhiều compose file: file sau thêm vào file trước, không cần sửa compose file gốc của stack.
+    files: [docker-compose.yml, compose.extra.yml]
+
+  data:
+    mode: shared
+    source: seed
+    # Đọc dataset mà stack ĐANG chạy từ env của container app, rồi so với `equals` của từng dataset.
+    current: {service: app, var: APP_DB}
+    datasets:
+      dev:
+        description: DB của lập trình viên; vòng E2E không được đụng tới
+        test: false
+        equals: devdb
+        env: {APP_DB: devdb}
+      e2e:
+        description: DB test; xoá và tạo lại mỗi vòng
+        test: true
+        equals: e2edb
+        env: {APP_DB: e2edb}
+    # Mỗi -c của psql là một transaction riêng: CREATE DATABASE không chạy được trong transaction.
+    reset:
+      - name: xoá và tạo lại DB test
+        exec: db
+        command: [psql, -U, fixture, -d, postgres, -v, ON_ERROR_STOP=1, -c, "DROP DATABASE IF EXISTS e2edb", -c, "CREATE DATABASE e2edb"]
+      - name: bảng và dữ liệu nền
+        exec: db
+        command: [psql, -U, fixture, -d, e2edb, -v, ON_ERROR_STOP=1, -c, "CREATE TABLE items (id serial primary key, name text); INSERT INTO items (name) VALUES ('a'), ('b'), ('c')"]
+    verify:
+      - name: rows
+        sql: SELECT count(*) FROM items
+        equals: 3
+
+  db:
+    service: db
+    command: [psql, -U, fixture, -d, e2edb, -At, -v, ON_ERROR_STOP=1, -c]
+
+  groups:
+    infra: [db]
+    app: [app]
+
+  gate:
+    checks:
+      - name: db test
+        sql: SELECT current_database()
+        equals: e2edb
+      - name: app trỏ test
+        service: app
+        var: APP_DB
+        equals: e2edb
+
+  commands:
+    ping:
+      description: Đếm dòng ở DB test bằng một container chạy một lần (service `tool` của overlay)
+      steps:
+        - start: [infra]
+        - name: psql từ container tool
+          run: tool
+          command: [psql, -h, db, -U, fixture, -d, e2edb, -At, -c, "SELECT count(*) FROM items"]
+          env: {PGPASSWORD: fixture}
+
+  hooks:
+    up:
+      before:
+        - {name: hook up.before, host: "echo hook-up-before"}
+      after:
+        - {name: hook up.after, host: ["echo", "hook-up-after"]}
+
+  observe:
+    - name: db qua cổng host
+      url: "postgresql://localhost:{db.port}/e2edb"
+      note: cổng host ngẫu nhiên do overlay cấp; `{db.port}` được thay khi chạy
+    - name: rows
+      sql: SELECT count(*) FROM items

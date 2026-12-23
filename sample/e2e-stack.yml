@@ -1,0 +1,72 @@
+# Manifest cho bộ tools/stack: cách dựng stack, tạo lại dữ liệu test và kiểm cô lập. Tài liệu: tools/README.md.
+# Docker Compose đọc file này theo nghĩa đen: `$` trong lệnh giữ nguyên để container tự mở rộng.
+x-e2e:
+  name: sample
+  description: App việc cần làm có đăng nhập; db (PostgreSQL 18), api (Node), web (Nginx serve bản build tĩnh).
+
+  compose:
+    # Stack build image từ source chứ không mount code, nên mỗi vòng build lại để chạy đúng code của checkout.
+    build_on_up: true
+
+  data:
+    # Một bộ dữ liệu dùng-xong-bỏ trong volume db-data: không có dữ liệu dev, cả bộ tạo lại được.
+    mode: disposable
+    source: seed
+    volumes: [db-data]
+    reset:
+      - name: nạp lại seed
+        exec: db
+        shell: psql -v ON_ERROR_STOP=1 -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/02-seed.sql
+    # Kiểm dữ liệu nền theo sự có mặt của các dòng seed, không theo tổng số: cổng còn chạy lại giữa vòng
+    # (đầu mỗi lần chạy bộ Playwright, sau khi tắt bật stack), lúc dữ liệu do test tạo đã nằm trong DB.
+    verify:
+      - name: seed users
+        sql: "SELECT count(*) FROM users WHERE email IN ('anh@example.com', 'binh@example.com')"
+        equals: 2
+      - name: seed tasks
+        sql: "SELECT count(*) FROM tasks t JOIN users u ON u.id = t.user_id WHERE u.email = 'anh@example.com' AND t.title NOT LIKE '[E2E]-%'"
+        equals: 30
+
+  # Cách chạy một câu SQL trong DB: dùng cho phép kiểm tra dạng `sql` ở verify và ở cổng.
+  db:
+    service: db
+    command: [psql, -U, sample, -d, sample, -At, -v, ON_ERROR_STOP=1, -c]
+
+  groups:
+    infra: [db]         # bật trước cổng
+    app: [api, web]     # chỉ bật sau cổng, khi đã có dữ liệu
+  apps:
+    web:
+      url: http://localhost:{port}
+      health: /api/health
+
+  gate:
+    services: [infra]
+    checks:
+      - name: ngoài
+        note: "Stack không gọi hệ thống ngoài nào (không mail, SMS, thanh toán, vendor): không có gì phải cô lập."
+
+  variants:
+    bugs-on:
+      description: Bật chế độ lỗi cài sẵn; dùng khi đối chứng, test phải rớt ở đúng chỗ
+      env: {SAMPLE_BUGS: "on"}
+
+  commands:
+    health:
+      description: Bật app nếu chưa bật, rồi hỏi /api/health qua cổng host
+      steps:
+        - start: [app]
+        - name: GET /api/health
+          http: http://localhost:{web.port}/api/health
+          json: {status: ok, db: up}
+
+  observe:
+    - name: health
+      url: http://localhost:{web.port}/api/health
+      note: GET /api/health trả {"status":"ok","db":"up"}
+    - name: db
+      service: db
+      command: [psql, -U, sample, -d, sample, -At, -c]
+      note: chỉ đọc; VD tools/stack sample exec db -- psql -U sample -d sample -At -c "SELECT count(*) FROM tasks"
+
+  accounts: sample/README.md, mục "Tài khoản và dữ liệu seed"
