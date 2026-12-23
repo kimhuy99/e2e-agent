@@ -1,0 +1,54 @@
+name: e2e-sample
+
+services:
+  db:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: sample
+      POSTGRES_PASSWORD: sample
+      POSTGRES_DB: sample
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./db:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Kiểm tra qua TCP: trong lúc init, image postgres chạy một server tạm
+      # chỉ nghe trên unix socket, nên `pg_isready` không có -h sẽ báo healthy quá sớm.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgres://sample:sample@db:5432/sample
+      # Chỉ dùng cho môi trường dev của sample.
+      SESSION_SECRET: sample-dev-secret
+      SAMPLE_BUGS: ${SAMPLE_BUGS:-off}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 3s
+
+  web:
+    build: ./frontend
+    ports:
+      - "${WEB_PORT:-5180}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/api/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 3s
+
+volumes:
+  db-data:

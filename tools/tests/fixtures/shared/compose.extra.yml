@@ -1,0 +1,15 @@
+# Overlay của fixture: minh hoạ `compose.files` trong manifest — thêm service và cấu hình mà không sửa
+# compose file gốc. Service `tool` chỉ chạy một lần qua bước `run` (profile `tools`, không bật cùng stack).
+services:
+  db:
+    ports:
+      - "0:5432" # cổng host ngẫu nhiên: kiểm tra placeholder `{db.port}` đọc từ container thật
+
+  tool:
+    image: postgres:18.7
+    profiles: [tools]
+    tmpfs:
+      - /var/lib/postgresql
+    depends_on:
+      db:
+        condition: service_healthy

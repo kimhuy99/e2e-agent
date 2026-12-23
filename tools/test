@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Chạy kiểm thử của bộ tools: `tools/test` (cần Docker) hoặc `tools/test --fast` (không cần Docker)."""
+
+import os
+import sys
+import unittest
+
+sys.dont_write_bytecode = True
+ROOT = os.path.dirname(os.path.realpath(__file__))
+TESTS = os.path.join(ROOT, "tests")
+sys.path.insert(0, ROOT)
+sys.path.insert(0, TESTS)
+
+pattern = "test_unit.py" if "--fast" in sys.argv[1:] else "test_*.py"
+suite = unittest.defaultTestLoader.discover(TESTS, pattern=pattern, top_level_dir=TESTS)
+result = unittest.TextTestRunner(verbosity=2).run(suite)
+sys.exit(0 if result.wasSuccessful() else 1)
