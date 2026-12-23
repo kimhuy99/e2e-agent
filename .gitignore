@@ -4,7 +4,7 @@ graft/
 # Kết quả và bằng chứng của từng vòng E2E (xem .claude/skills/tester/rules/execution.md)
 e2e-results/
 
-# State theo stack của tools/stack (dataset đang chọn, biến ghi đè) và bytecode của Python
+# State theo stack của tools/stack (dataset đang chọn) và bytecode của Python
 tools/.state/
 __pycache__/
 

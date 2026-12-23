@@ -10,6 +10,7 @@ import tempfile
 import types
 import unittest
 from html.parser import HTMLParser
+from unittest import mock
 from urllib.parse import quote, unquote
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -50,9 +51,19 @@ class TestCli(unittest.TestCase):
         opts = cli.parsers()["exec"].parse_args(["db", "ls", "-la"])
         self.assertEqual(opts.command, ["ls", "-la"])
 
-    def test_repeated_env_options(self):
-        opts = cli.parsers()["up"].parse_args(["--variant", "a", "--variant", "b", "--env", "K=1", "-e", "L=2"])
-        self.assertEqual((opts.variant, opts.env), (["a", "b"], ["K=1", "L=2"]))
+    def test_no_option_writes_variables(self):
+        # Tools chỉ đọc biến của stack: không có lệnh `env`, và `up`, `start` không nhận cờ ghi biến.
+        self.assertNotIn("env", cli.COMMANDS)
+        for name in ("up", "start"):
+            for flag in (["--env", "K=1"], ["-e", "K=1"], ["--unset", "K"], ["--variant", "a"], ["--default"]):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    cli.parsers()[name].parse_args(flag)
+
+    def test_removed_env_command_explains_itself(self):
+        for argv in (["env"], ["env", "--default"], ["sample", "env"]):
+            with self.assertRaises(ToolError) as caught:
+                cli.dispatch(argv)
+            self.assertIn("Không còn lệnh `env`", caught.exception.message)
 
 
 class TestStep(unittest.TestCase):
@@ -111,6 +122,59 @@ class TestCheck(unittest.TestCase):
         p = S.Problems()
         manifest.normalize({"data": {"reset": [{"host": "true"}]}, "gate": {"checks": [{"name": "x", "sql": "select 1", "equals": "1"}]}}, stack.manifest, p)
         self.assertTrue(any(i.startswith("db:") for i in p.items))
+
+
+class TestGateEnvLine(unittest.TestCase):
+    """Dòng `env` của cổng: container đang chạy phải khớp env của stack ở biến định nghĩa variant hay dataset."""
+
+    def setUp(self):
+        self.stack = types.SimpleNamespace(
+            name="demo",
+            dataset="",
+            dataset_env={},
+            variants={"bugs-on": {"env": {"SAMPLE_BUGS": "on"}}},
+            services={"api": {"env": {"SAMPLE_BUGS": "on"}}, "db": {"env": {}}},
+        )
+        self.containers = []
+        patcher = mock.patch.object(checks.lifecycle, "containers", side_effect=lambda stack: self.containers)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def container(service, env, state="running"):
+        return {"service": service, "state": state, "env": env}
+
+    def test_matches_env_of_stack(self):
+        self.containers = [self.container("api", {"SAMPLE_BUGS": "on"}), self.container("db", {"POSTGRES_USER": "u"})]
+        done = checks.env_line(self.stack)
+        self.assertEqual((done["ok"], done["detail"]), (True, "SAMPLE_BUGS=on"))
+
+    def test_container_left_behind_after_env_change_fails(self):
+        self.containers = [self.container("api", {"SAMPLE_BUGS": "off"})]
+        done = checks.env_line(self.stack)
+        self.assertEqual((done["ok"], done["blocking"]), (False, True))
+        self.assertIn("SAMPLE_BUGS=on", done["detail"])  # env của stack
+        self.assertIn("api: SAMPLE_BUGS=off", done["detail"])  # container đang chạy
+        self.assertIn("tạo lại container", done["hint"])
+
+    def test_only_running_services_that_receive_the_variable_are_checked(self):
+        self.containers = [self.container("api", {"SAMPLE_BUGS": "off"}, state="exited"), self.container("db", {"SAMPLE_BUGS": "off"})]
+        self.assertTrue(checks.env_line(self.stack)["ok"])
+        self.containers = [self.container("api", {})]
+        self.assertIn("api: chưa có SAMPLE_BUGS", checks.env_line(self.stack)["detail"])
+
+    def test_dataset_variables_are_checked_the_same_way(self):
+        self.stack.variants, self.stack.dataset, self.stack.dataset_env = {}, "e2e", {"APP_DB": "e2edb"}
+        self.stack.services = {"api": {"env": {"APP_DB": "e2edb"}}}
+        self.assertEqual(checks.env_line(self.stack)["detail"], "APP_DB=e2edb")
+        self.containers = [self.container("api", {"APP_DB": "devdb"})]
+        self.assertFalse(checks.env_line(self.stack)["ok"])
+
+    def test_nothing_to_compare(self):
+        self.stack.variants, self.containers = {}, []
+        self.assertIsNone(checks.env_line(self.stack))  # không có variant, dataset không có env
+        self.stack.variants = {"port-only": {"env": {"WEB_PORT": "5180"}}}
+        self.assertIsNone(checks.env_line(self.stack))  # biến chỉ dùng để nội suy: không đi vào container nào
 
 
 class TestData(unittest.TestCase):
@@ -253,10 +317,20 @@ class TestNetutil(unittest.TestCase):
         self.assertIs(netutil.json_get({"a": 1}, "b"), netutil.MISSING)
         self.assertIs(netutil.json_get([1], "0"), 1)
 
+    def test_env_value_precedence(self):
+        """Biến của dataset > shell > env file: không còn lớp state nào đứng trên shell."""
+        names = ["E2E_UNIT_%s" % k for k in "ABC"]
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = pathlib.Path(tmp) / ".env"
+            env_file.write_text("".join("%s=file\n" % n for n in names), encoding="utf-8")
+            stack = types.SimpleNamespace(env_files=[env_file], dataset_env={names[2]: "dataset"})
+            with mock.patch.dict(os.environ, {names[1]: "shell", names[2]: "shell"}):
+                self.assertEqual([netutil.env_value(stack, n) for n in names], ["file", "shell", "dataset"])
+
     def test_resolve_placeholders(self):
         stack = types.SimpleNamespace(
             project="p",
-            overrides={"FROM_STATE": "s"},
+            dataset_env={"FROM_DATASET": "d"},
             env_files=[],
             services={"web": {"ports": [(80, 5180), (9000, "")]}, "db": {"ports": [(5432, 55432)]}},
         )
@@ -269,7 +343,7 @@ class TestNetutil(unittest.TestCase):
             self.assertEqual(netutil.resolve(stack, "http://localhost:{port}", "web"), "http://localhost:6199")
             self.assertEqual(netutil.resolve(stack, "http://localhost:{web.port}/api"), "http://localhost:6199/api")
             self.assertEqual(netutil.resolve(stack, "postgres://localhost:{db.port}/x"), "postgres://localhost:55432/x")
-            self.assertEqual(netutil.resolve(stack, "{env:FROM_STATE}|{env:UNSET_XX:-dft}"), "s|dft")
+            self.assertEqual(netutil.resolve(stack, "{env:FROM_DATASET}|{env:UNSET_XX:-dft}"), "d|dft")
             self.assertEqual(netutil.resolve(stack, "{env:E2E_STACK_NOPE_XYZ}"), "")
             with self.assertRaises(ToolError):
                 netutil.resolve(stack, "http://localhost:{port:9000}", "web")
@@ -332,19 +406,19 @@ class TestState(unittest.TestCase):
                 state.parse_pairs(bad)
 
     def test_save_and_load(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            saved = __import__("os").environ.get("E2E_STACK_STATE_DIR")
-            __import__("os").environ["E2E_STACK_STATE_DIR"] = tmp
-            try:
-                state.save("proj", {"B": "2", "A": "1"}, "e2e")
-                self.assertEqual(state.load("proj"), ({"A": "1", "B": "2"}, "e2e"))
-                state.save("proj", {}, "")
-                self.assertEqual(state.load("proj"), ({}, ""))
-            finally:
-                if saved is None:
-                    del __import__("os").environ["E2E_STACK_STATE_DIR"]
-                else:
-                    __import__("os").environ["E2E_STACK_STATE_DIR"] = saved
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"E2E_STACK_STATE_DIR": tmp}):
+            state.save("proj", "e2e")
+            self.assertEqual(state.load("proj"), "e2e")
+            state.save("proj")
+            self.assertEqual(state.load("proj"), "")
+
+    def test_variable_lines_of_old_state_are_ignored(self):
+        # Phiên bản cũ ghi cả biến ghi đè vào state. Giờ state chỉ còn dataset: biến chỉ đọc từ env của stack.
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"E2E_STACK_STATE_DIR": tmp}):
+            state.path("proj").write_text("# State của tools/stack.\nSAMPLE_BUGS=off\nE2E_DATA=e2e\n", encoding="utf-8")
+            self.assertEqual(state.load("proj"), "e2e")
+            state.save("proj", "e2e")
+            self.assertNotIn("SAMPLE_BUGS", state.path("proj").read_text(encoding="utf-8"))
 
 
 class _Balance(HTMLParser):
@@ -673,7 +747,7 @@ class TestReport(unittest.TestCase):
         status = {
             "stack": {"name": "demo", "project": "e2e-demo", "data_mode": "disposable", "source": "seed", "dataset": ""},
             "code": {"branch": "main", "commit": "abc1234", "dirty": 2},
-            "overrides": {"SAMPLE_BUGS": "off"},
+            "overrides": {"SAMPLE_BUGS": "off"},  # status.json của vòng cũ còn ghi biến ghi đè
             "variants": [],
             "containers": [{"service": "db", "state": "running", "health": "healthy"}, {"service": "api", "state": "running", "health": "healthy"}],
             "apps": [{"service": "web", "url": "http://localhost:5180"}],
@@ -690,12 +764,14 @@ class TestReport(unittest.TestCase):
             page = report_html.render(model)
         rows = dict(model["core"])
         self.assertEqual(rows["Code"], "main @ abc1234 · 2 file đổi chưa commit · image build từ working tree")
-        self.assertEqual([rows[k] for k in ("Stack", "Dữ liệu", "Biến ghi đè", "Dịch vụ", "App")], ["demo · project e2e-demo", "disposable · nguồn seed", "SAMPLE_BUGS=off", "2/2 đang chạy: db healthy, api healthy", "web → http://localhost:5180"])
+        self.assertEqual([rows[k] for k in ("Stack", "Dữ liệu", "Dịch vụ", "App")], ["demo · project e2e-demo", "disposable · nguồn seed", "2/2 đang chạy: db healthy, api healthy", "web → http://localhost:5180"])
+        self.assertNotIn("Biến ghi đè", rows)  # báo cáo không có dòng này, kể cả khi file status cũ còn ghi overrides
         self.assertEqual((model["gate"]["summary"], [a["ok"] for a in model["gate"]["again"]]), ("đạt 2/2 dòng", [True, False, None]))
         self.assertEqual([(s["name"], s["file"]) for s in model["pipeline"]], [("Dựng stack", "up.txt")])
         self.assertEqual(model["artifacts"][0]["path"], "gate-again-fail.txt")
         _has(page, "main @ abc1234", "Các lần chạy cổng trong vòng", "không rõ", '<option value="a">Nhóm</option>', ">log</a>")
         self.assertNotIn("Bước chuẩn bị", page)  # không có setup project thì không có mục này
+        self.assertNotIn("Biến ghi đè", page)
         self.assertEqual(_unbalanced(page), [])
 
     def test_unknown_tags_are_reported(self):

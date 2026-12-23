@@ -80,19 +80,17 @@ def variant_vars(stack):
 
 
 def active_variants(stack):
-    """Variant đang bật, tính theo giá trị hiệu lực (state > shell > .env), không chỉ theo state."""
+    """Variant đang bật: mọi biến của variant khớp giá trị hiệu lực của stack; tools không tự bật variant nào."""
     return [name for name, spec in stack.variants.items() if spec["env"] and all(netutil.env_value(stack, k) == v for k, v in spec["env"].items())]
 
 
 def env_text(stack):
-    """Biến của stack đáng nêu trong báo cáo: biến trong state, và biến của variant lấy từ shell hay .env."""
-    from_dataset = set(stack.data["datasets"].get(stack.dataset, {}).get("env", {})) if stack.shared else set()
-    entries = [
-        "%s=%s%s" % (k, mask(v, k), " (của dataset `%s`)" % stack.dataset if k in from_dataset else "")
-        for k, v in sorted(stack.overrides.items())
-    ]
+    """Biến của stack đáng nêu trong báo cáo: biến của variant, đọc từ shell hay .env; biến của dataset đang chọn.
+
+    Tools chỉ đọc, không ghi biến: muốn đổi cấu hình thì sửa env của stack rồi chạy `up` hoặc `start`."""
+    entries = ["%s=%s (của dataset `%s`)" % (k, mask(v, k), stack.dataset) for k, v in sorted(stack.dataset_env.items())]
     for key in variant_vars(stack):
-        if key not in stack.overrides:
+        if key not in stack.dataset_env:
             entries.append("%s=%s (từ %s)" % (key, mask(netutil.env_value(stack, key), key), "shell" if key in os.environ else ".env"))
     variants = active_variants(stack)
     return ", ".join(entries) + (" (variant %s)" % ", ".join(variants) if variants else "")
@@ -165,7 +163,6 @@ def status(stack, as_json=False):
                     },
                     "code": code,
                     "data_is_test": is_test,
-                    "overrides": stack.overrides,
                     "env": {key: netutil.env_value(stack, key) for key in variant_vars(stack)},
                     "variants": active_variants(stack),
                     "ready": ready,
@@ -235,9 +232,10 @@ def info(stack):
         item("app %-8s %s · health %s" % (service, app["url"], app["health"]))
     required = stack.gate_services if stack.gate_services is not None else ["infra"]
     names = ["data", "services (%s)" % " ".join(required)] + [c["name"] for c in data["verify"] + stack.checks]
+    names += [built_in for built_in, used in (("env", set(stack.dataset_env) | set(variant_vars(stack))), ("variant", stack.variants)) if used]
     emit("Cổng:     %s" % ", ".join(names))
     for name, variant in stack.variants.items():
-        item("variant %-10s %s → %s" % (name, variant["description"], ", ".join("%s=%s" % kv for kv in sorted(variant["env"].items()))))
+        item("variant %-10s %s (bật khi %s)" % (name, variant["description"], ", ".join("%s=%s" % kv for kv in sorted(variant["env"].items()))))
     for name, command in stack.commands.items():
         item("lệnh `run %s`%s" % (name, ": " + command["description"] if command["description"] else ""))
     for point in stack.observe:
@@ -290,7 +288,7 @@ def gate(stack, as_json=False):
     lines = [checks.data_line(stack), checks.services_line(stack)]
     for check in stack.data["verify"] + stack.checks:
         lines.append(checks.run(stack, check))
-    lines.append(checks.state_line(stack))
+    lines.append(checks.env_line(stack))
     lines.append(variant_line(stack))
     lines = [entry for entry in lines if entry]
     failed = checks.blocked(lines)
@@ -324,10 +322,8 @@ def switch(stack, dataset, assume_yes=False, quiet=False):
         assume_yes,
     )
     lifecycle.stop(stack, late(stack))
-    overrides = dict(stack.overrides)
-    overrides.update(spec["env"])
-    state.save(stack.project, overrides, dataset)
-    stack.overrides, stack.dataset = overrides, dataset
+    state.save(stack.project, dataset)
+    stack.dataset, stack.dataset_env = dataset, dict(spec["env"])
     lifecycle.recreate(stack)
     if stack.before_gate():
         lifecycle.start(stack, stack.before_gate(), quiet=True)
@@ -413,34 +409,6 @@ def warm(stack, names=(), timeout=None):
             ok("warm", "%s → %s (HTTP %s, %s)" % (service, url, status, since(t0)))
         urls[service] = url
     return ready, urls
-
-
-def set_env(stack, pairs=(), unset=(), variants=(), reset_all=False):
-    """Ghi biến vào state. Thiếu mọi tuỳ chọn thì chỉ in state hiện tại."""
-    pairs, unset, variants = pairs or [], unset or [], variants or []
-    if not (pairs or unset or variants or reset_all):
-        item("Biến trong state: %s" % (", ".join("%s=%s" % (k, mask(v, k)) for k, v in sorted(stack.overrides.items())) or "(không có: stack dùng .env và mặc định của compose)"))
-        item("Giá trị hiệu lực: %s" % (env_text(stack) or "(không có biến của variant)"))
-        item("Đổi bằng --env KEY=VALUE, --variant TÊN, --unset KEY hoặc --default; xem tools/stack env --help.")
-        return 0
-    before = dict(stack.overrides)
-    overrides = {} if reset_all else dict(stack.overrides)
-    for name in variants:
-        if name not in stack.variants:
-            raise ToolError("Không có variant `%s`. Có: %s" % (name, ", ".join(stack.variants) or "không có"), 2)
-        overrides.update(stack.variants[name]["env"])
-    overrides.update(state.parse_pairs(pairs))
-    for key in unset:
-        overrides.pop(key, None)
-    if stack.shared and stack.dataset:
-        overrides.update(stack.data["datasets"][stack.dataset]["env"])
-    state.save(stack.project, overrides, stack.dataset)
-    stack.overrides = overrides
-    item("Biến trong state: %s" % (", ".join("%s=%s" % (k, mask(v, k)) for k, v in sorted(stack.overrides.items())) or "(không có, dùng mặc định)"))
-    item("Giá trị hiệu lực: %s" % (env_text(stack) or "(không có biến của variant)"))
-    if overrides != before:
-        item("Container nhận cấu hình mới ở lệnh `up` hoặc `start` tiếp theo.")
-    return 0
 
 
 def exec_cmd(stack, service, argv, env=None, user=None):

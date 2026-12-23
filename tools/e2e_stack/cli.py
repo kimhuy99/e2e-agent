@@ -27,6 +27,8 @@ Một vòng E2E:
 Tài liệu: tools/README.md"""
 
 COMMANDS = S.COMMANDS
+# Lệnh đã gỡ: nói rõ thay thế, vì tài liệu cũ và thói quen còn gọi.
+REMOVED = {"env": "tools/stack không ghi biến vào state nữa. Biến của stack chỉ đọc từ env của stack: sửa `.env` rồi chạy `up` hoặc `start`."}
 
 
 def make(name, help, *flags):
@@ -42,14 +44,6 @@ def make(name, help, *flags):
         else:
             pending = flag
     return parser
-
-
-ENV_OPTIONS = (
-    ("--variant", {"action": "append", "metavar": "NAME", "help": "ghi biến của variant vào state (lặp lại được)"}),
-    ("--env", "-e", {"action": "append", "metavar": "KEY=VALUE", "help": "ghi một biến compose vào state; KEY= để gỡ"}),
-    ("--unset", {"action": "append", "metavar": "KEY", "help": "gỡ một biến khỏi state"}),
-    ("--default", {"action": "store_true", "help": "xoá mọi biến trong state trước khi áp dụng tuỳ chọn khác"}),
-)
 
 
 def parsers():
@@ -72,15 +66,13 @@ def parsers():
             ("--yes",), {"action": "store_true", "help": "không hỏi (bắt buộc khi không có terminal và stack dùng chung instance)"},
             ("--no-warm",), {"action": "store_true", "help": "bỏ bước chờ app trả lời"},
             ("--timeout",), dict(wait, help="chờ tối đa bao nhiêu giây cho service healthy và cho app trả lời"),
-            *ENV_OPTIONS,
         ),
         "start": make(
             "start",
-            "Bật nhóm hoặc service; tạo lại container có cấu hình đã đổi. Không build lại image.",
+            "Bật nhóm hoặc service; tạo lại container theo env hiện tại của stack nếu cấu hình đã đổi. Không build lại image.",
             ("names",), {"nargs": "*", "metavar": "NHÓM|SERVICE", "help": "infra, worker, app, tên nhóm khác, hoặc tên service; bỏ trống là cả stack"},
             ("--no-wait",), {"action": "store_true", "help": "không chờ healthy"},
             ("--timeout",), wait,
-            *ENV_OPTIONS,
         ),
         "stop": make("stop", "Tắt nhóm hoặc service; dữ liệu giữ nguyên.", ("names",), {"nargs": "*", "metavar": "NHÓM|SERVICE"}),
         "reset": make(
@@ -118,11 +110,6 @@ def parsers():
             ("--user", "-u"), {"metavar": "USER"},
         ),
         "run": make("run", "Chạy một lệnh tuỳ chỉnh khai báo trong manifest (`commands`).", ("name",), {"metavar": "TÊN"}),
-        "env": make(
-            "env",
-            "Xem hoặc đổi biến ghi trong state của stack. Container nhận ở lệnh `up` hoặc `start` kế tiếp.",
-            *ENV_OPTIONS,
-        ),
         "down": make(
             "down",
             "Tắt và gỡ container; image và volume còn nguyên.",
@@ -158,14 +145,10 @@ def cmd_build(stack, o):
 
 
 def cmd_up(stack, o):
-    if o.default or o.env or o.unset or o.variant:
-        actions.set_env(stack, o.env, o.unset, o.variant, o.default)
     return actions.up(stack, build_now=o.build, assume_yes=o.yes, do_warm=not o.no_warm, timeout=o.timeout)
 
 
 def cmd_start(stack, o):
-    if o.default or o.env or o.unset or o.variant:
-        actions.set_env(stack, o.env, o.unset, o.variant, o.default)
     waiting = lifecycle.start(stack, o.names, wait=not o.no_wait, timeout=o.timeout)
     return 1 if waiting else 0
 
@@ -213,10 +196,6 @@ def cmd_run(stack, o):
     return 0
 
 
-def cmd_env(stack, o):
-    return actions.set_env(stack, o.env, o.unset, o.variant, o.default)
-
-
 def cmd_down(stack, o):
     if o.volumes and not stack.shared and stack.data["volumes"]:
         confirm("Gỡ volume dữ liệu test (%s) của stack `%s`?" % (", ".join(stack.data["volumes"]), stack.name), o.yes)
@@ -246,7 +225,7 @@ def cmd_doctor(stack, o):
     report("git", rc == 0, out.strip() or "không có: phần `Code` của status sẽ trống")
     report("manifest", True, "%s · %d service · project %s" % (stack.manifest, len(stack.services), stack.project))
     try:
-        state.save(stack.project, stack.overrides, stack.dataset)
+        state.save(stack.project, stack.dataset)
     except ToolError as e:
         report("state", False, e.message)
     else:
@@ -280,6 +259,8 @@ def dispatch(argv):
         return 0
     if argv[0] == "list":
         return cmd_list()
+    if argv[0] in REMOVED:
+        raise ToolError("Không còn lệnh `%s`: %s" % (argv[0], REMOVED[argv[0]]), 2)
     if argv[0] in COMMANDS:
         target, rest = None, argv
     else:
@@ -287,6 +268,8 @@ def dispatch(argv):
             raise ToolError("Thiếu lệnh sau stack `%s`. Các lệnh: %s" % (argv[0], ", ".join(COMMANDS)), 2)
         target, rest = argv[0], argv[1:]
     name, args = rest[0], rest[1:]
+    if name in REMOVED:
+        raise ToolError("Không còn lệnh `%s`: %s" % (name, REMOVED[name]), 2)
     if name not in COMMANDS:
         raise ToolError("Không biết lệnh `%s`. Các lệnh: %s" % (name, ", ".join(COMMANDS)), 2)
     opts = parsers()[name].parse_args(args)

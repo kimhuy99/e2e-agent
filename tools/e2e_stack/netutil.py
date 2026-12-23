@@ -2,7 +2,7 @@
 
 Placeholder được thay khi chạy: `{port}` hoặc `{port:5432}` (cổng host của service đang nói tới),
 `{ten-service.port}` hay `{ten-service.port:8025}` (cổng host của service khác),
-`{env:TEN}` hay `{env:TEN:-mac-dinh}` (biến của stack: state > shell > .env).
+`{env:TEN}` hay `{env:TEN:-mac-dinh}` (biến của stack: shell > .env).
 """
 
 import os
@@ -28,9 +28,9 @@ def env_files_values(stack):
 
 
 def env_value(stack, name, default=""):
-    """Giá trị một biến của stack theo thứ tự ưu tiên: state > shell > env file."""
-    if name in stack.overrides:
-        return stack.overrides[name]
+    """Giá trị một biến của stack theo thứ tự ưu tiên: biến của dataset đang chọn > shell > env file."""
+    if name in stack.dataset_env:
+        return stack.dataset_env[name]
     if name in os.environ:
         return os.environ[name]
     return env_files_values(stack).get(name, default)

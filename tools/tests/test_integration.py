@@ -34,10 +34,12 @@ def docker_ready():
     return p.returncode == 0
 
 
-def stack(*args, timeout=900):
-    """Chạy `tools/stack ...`. Trả (mã thoát, output gộp stdout và stderr)."""
+def stack(*args, timeout=900, extra_env=None):
+    """Chạy `tools/stack ...`. Trả (mã thoát, output gộp stdout và stderr). `extra_env`: biến export cho lệnh."""
     env = dict(os.environ, E2E_STACK_STATE_DIR=STATE_DIR)
     env.pop("E2E_STACK_DEBUG", None)
+    env.pop("SAMPLE_BUGS", None)  # công tắc của sample chỉ đến từ `.env` hoặc từ `extra_env` của từng phép thử
+    env.update(extra_env or {})
     p = subprocess.run([sys.executable, CLI] + list(args), cwd=str(TOOLS.parent), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
@@ -82,11 +84,11 @@ class SampleStack(unittest.TestCase):
         self.assertEqual(status["apps"], [{"service": "web", "url": "http://localhost:%d" % web["ports"][0][1], "health": "/api/health"}])
         rc, out = stack("gate")
         self.assertEqual(rc, 0, out)
-        self.assertIn("đạt 6/6", out)
+        self.assertIn("đạt 7/7", out)
         rc, out = stack("gate", "--json")
         gate = json.loads(out)
         self.assertTrue(gate["ok"])
-        self.assertEqual([line["name"] for line in gate["lines"]], ["data", "services", "seed users", "seed tasks", "ngoài", "variant"])
+        self.assertEqual([line["name"] for line in gate["lines"]], ["data", "services", "seed users", "seed tasks", "ngoài", "env", "variant"])
 
     def test_04_exec_logs_and_custom_command(self):
         self.assertEqual(sql("select count(*) from tasks"), "30")
@@ -126,29 +128,40 @@ class SampleStack(unittest.TestCase):
         rc, _ = stack("start", "nope")
         self.assertEqual(rc, 2)
 
-    def test_06_env_variant_and_stale_state(self):
-        rc, _ = stack("env", "--env", "SAMPLE_BUGS=off")
-        self.assertEqual(rc, 0)
-        rc, _ = stack("start", "app")
-        self.assertEqual(rc, 0)
-        rc, out = stack("exec", "api", "--", "printenv", "SAMPLE_BUGS")
-        self.assertEqual(out.strip(), "off")
-        rc, out = stack("status", "--json")
-        self.assertEqual(json.loads(out)["overrides"], {"SAMPLE_BUGS": "off"})
-        rc, out = stack("gate")
+    def test_06_variable_comes_from_env_only(self):
+        """Tools không ghi biến vào state: SAMPLE_BUGS chỉ đến từ `.env` của stack hay từ shell."""
+        rc, out = stack("env", "--env", "SAMPLE_BUGS=off")
+        self.assertEqual(rc, 2)
+        self.assertIn("Không còn lệnh `env`", out)
+        rc, out = stack("up", "--variant", "bugs-on", "--yes")
+        self.assertEqual(rc, 2)
+        env_file = pathlib.Path(SAMPLE) / ".env"
+        pinned = next((line.partition("=")[2].strip() for line in env_file.read_text(encoding="utf-8").splitlines() if line.startswith("SAMPLE_BUGS=")), "off")
+        flipped = "on" if pinned == "off" else "off"
+        # Biến export trong shell đứng trước `.env`: container nhận ở lệnh `start` kế tiếp.
+        rc, out = stack("start", "app", extra_env={"SAMPLE_BUGS": flipped})
         self.assertEqual(rc, 0, out)
-        self.assertIn("SAMPLE_BUGS=off", out)
-        rc, _ = stack("env", "--env", "SAMPLE_BUGS=on")  # đổi state mà chưa tạo lại container
+        rc, out = stack("exec", "api", "--", "printenv", "SAMPLE_BUGS")
+        self.assertEqual(out.strip(), flipped)
+        rc, out = stack("gate", extra_env={"SAMPLE_BUGS": flipped})
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SAMPLE_BUGS=%s" % flipped, out)
+        self.assertIn("đang bật: %s" % ("bugs-on" if flipped == "on" else "không variant nào"), out)
+        # Chạy cổng với env của stack: container còn giữ giá trị cũ thì cổng chặn.
         rc, out = stack("gate")
         self.assertEqual(rc, 1)
         self.assertIn("FAIL env", out)
-        rc, out = stack("up")
+        self.assertIn("api: SAMPLE_BUGS=%s" % flipped, out)
+        rc, out = stack("start", "app")
         self.assertEqual(rc, 0, out)
-        self.assertIn("SAMPLE_BUGS=on", out)
         rc, out = stack("exec", "api", "--", "printenv", "SAMPLE_BUGS")
-        self.assertEqual(out.strip(), "on")
-        rc, _ = stack("env", "--default")
-        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), pinned)
+        rc, out = stack("status", "--json")
+        status = json.loads(out)
+        self.assertNotIn("overrides", status)
+        self.assertEqual((status["env"], status["variants"]), ({"SAMPLE_BUGS": pinned}, ["bugs-on"] if pinned == "on" else []))
+        rc, out = stack("gate")
+        self.assertEqual(rc, 0, out)
 
     def test_07_fresh_reset(self):
         rc, out = stack("reset", "--fresh")

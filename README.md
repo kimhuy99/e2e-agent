@@ -112,6 +112,11 @@ Stack local, đã qua cổng  cổng chặn thì dừng ở đây, chưa case n�
 <stack>/e2e-results/      report.html · round.json · gate.txt · evidence/<TC-ID>/
 ```
 
+Sơ đồ chi tiết của cùng luồng, gồm cả các nhánh rẽ. Ba pha đọc từ trên xuống, mỗi pha đọc từ trái sang
+phải:
+
+![Luồng E2E của repo: ① sinh test case từ đặc tả; ② dựng stack bằng tools/stack up, cổng đạt rồi mới bật worker và app; ③ chạy test, bộ spec phải đạt hai lần liền trên cùng dữ liệu; cuối cùng tools/stack report dựng report.html từ round.json](docs/flow.png)
+
 ### ① Sinh test case
 
 `test-case-generator` đi qua bảy bước: chốt mục tiêu và nguồn sự thật → lập bản đồ vai trò, lối vào,
@@ -173,9 +178,11 @@ duyệt, hoặc viết spec từ test case rồi chạy như chế độ đầu.
 Bộ test chỉ có giá trị khi rớt đúng lúc. Sample có sẵn công tắc để kiểm điều này: `SAMPLE_BUGS=on` bật
 một số lỗi cài sẵn so với đặc tả.
 
+Công tắc nằm trong env của stack: ghi `SAMPLE_BUGS=on` vào `sample/.env` rồi dựng lại vòng.
+
 ```bash
-tools/stack up --variant bugs-on --yes   # chạy lại vòng ở chế độ lỗi: case chạm tới hành vi bị lỗi phải rớt
-tools/stack up --default --yes           # xong thì trả stack về .env và mặc định của compose
+tools/stack up --yes   # SAMPLE_BUGS=on trong sample/.env: case chạm tới hành vi bị lỗi phải rớt
+tools/stack up --yes   # xong thì trả sample/.env về SAMPLE_BUGS=off rồi dựng lại vòng thường
 ```
 
 Stack chưa có công tắc như vậy thì tạm đổi một kỳ vọng của spec sang giá trị sai, chạy, xác nhận spec
@@ -223,7 +230,7 @@ Cuối vòng stack ở lại dữ liệu test. Bộ Playwright của sample ghi 
 | Lệnh | Làm gì |
 | --- | --- |
 | `tools/stack up [--yes]` | Chuẩn bị một vòng: build nếu cần → tạo lại dữ liệu test → cổng → worker → app → warm |
-| `tools/stack status [--json]` | Service nào đang chạy, code và dữ liệu nào, biến nào đang ghi trong state |
+| `tools/stack status [--json]` | Service nào đang chạy, code và dữ liệu nào, variant nào đang bật |
 | `tools/stack info` | Thẻ stack: nhóm, app, cổng, variant, điểm quan sát |
 | `tools/stack gate [--json]` | Chạy cổng. Mã thoát 1 là bị chặn |
 | `tools/stack reset [--fresh]` | Tạo lại dữ liệu test rồi kiểm dữ liệu nền |
@@ -278,8 +285,8 @@ x-e2e:
   đọc dataset từ chính container nên bật stack tay rồi quay lại dev thì vẫn bắt được.
 - `gate.checks` là nơi khai báo phép kiểm tra cô lập riêng của stack: biến môi trường, câu SQL, lệnh
   trong container, HTTP. Sample không cần gì thêm.
-- Biến của stack theo thứ tự ưu tiên: state (những gì đã chọn bằng `--variant`, `--env`) > biến export
-  trong shell > `.env` của stack > mặc định trong compose.
+- Biến của stack theo thứ tự ưu tiên: biến export trong shell > `.env` của stack > mặc định trong compose.
+  Tools chỉ đọc, không ghi đè: đổi env của stack xong thì chạy `up` hoặc `start` để container nhận cấu hình mới.
 
 Rồi gọi skill với `<target>` là thư mục stack: `/test-case-generator <target>`,
 `/tester e2e <target>`. Toàn bộ khoá của manifest và các loại phép kiểm tra ở `tools/README.md`.
@@ -289,8 +296,7 @@ Thêm tool hoặc script nào thì ghi lệnh chạy của nó vào mục **Lệ
 
 ## Tài liệu
 
-- `tools/README.md`: toàn bộ lệnh của `tools/stack`, cách khai báo một stack, dữ liệu test, cổng, biến
-  và variant.
+- `tools/README.md`: toàn bộ lệnh của `tools/stack`, cách khai báo một stack, dữ liệu test, cổng, variant.
 - `sample/README.md`: đặc tả của stack mẫu.
 - `sample/test-cases/index.md`: bộ test case của sample.
 - `sample/e2e/README.md`: bộ Playwright của sample và cách viết một spec.

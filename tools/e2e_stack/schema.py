@@ -8,7 +8,7 @@ from collections import OrderedDict
 
 from .ui import ToolError
 
-COMMANDS = ("status", "info", "doctor", "build", "up", "start", "stop", "reset", "switch", "gate", "warm", "logs", "exec", "run", "env", "down", "report")
+COMMANDS = ("status", "info", "doctor", "build", "up", "start", "stop", "reset", "switch", "gate", "warm", "logs", "exec", "run", "down", "report")
 BUILTIN_COMMANDS = ("list",) + COMMANDS  # `commands` của manifest không được trùng tên lệnh có sẵn
 LIFECYCLE = ("infra", "app", "worker")  # nhóm có nghĩa riêng: hạ tầng, app, worker
 HOOKS = ("up", "build", "reset")

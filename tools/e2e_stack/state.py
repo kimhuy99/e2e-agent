@@ -1,7 +1,8 @@
-"""State theo stack: dataset đang chọn và biến ghi đè, lưu trong `tools/.state/<project>.env`.
+"""State theo stack: dataset đang chọn, lưu trong `tools/.state/<project>.env`.
 
-State không commit. Nó ghi lựa chọn đã chốt (`switch`, `--env`, `--variant`) để mọi lệnh sau
-dùng cùng một cấu hình, thay vì phụ thuộc biến export tình cờ trong shell.
+State không commit. Stack dùng chung instance ghi dataset đã chọn bằng `switch` để mọi lệnh sau đều
+gửi về cùng một dataset. Tools không ghi biến môi trường vào state: biến của stack chỉ đọc từ shell,
+từ env file của stack và từ mặc định trong compose.
 """
 
 import os
@@ -19,31 +20,25 @@ def path(project):
 
 
 def load(project):
-    """Trả (biến ghi đè, tên dataset đang chọn)."""
-    overrides, dataset = {}, ""
+    """Trả tên dataset đang chọn. Dòng biến do phiên bản cũ ghi thì bỏ qua, chỉ đọc `E2E_DATA`."""
+    dataset = ""
     file = path(project)
     if not file.is_file():
-        return overrides, dataset
+        return dataset
     for line in file.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        if key == DATA_KEY:
+        key, sep, value = line.strip().partition("=")
+        if sep and key == DATA_KEY:
             dataset = value
-        else:
-            overrides[key] = value
-    return overrides, dataset
+    return dataset
 
 
-def save(project, overrides, dataset=""):
+def save(project, dataset=""):
     file = path(project)
     try:
         file.parent.mkdir(parents=True, exist_ok=True)
         lines = ["# State của tools/stack. Không commit; xoá file này để quay về mặc định."]
         if dataset:
             lines.append("%s=%s" % (DATA_KEY, dataset))
-        lines += ["%s=%s" % (k, v) for k, v in sorted(overrides.items())]
         file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as e:
         raise ToolError("Không ghi được state `%s`: %s" % (file, e))

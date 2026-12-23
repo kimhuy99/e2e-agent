@@ -46,6 +46,8 @@ x-e2e:
       - name: ngoài
         note: "Stack không gọi hệ thống ngoài nào (không mail, SMS, thanh toán, vendor): không có gì phải cô lập."
 
+  # Variant chỉ để nhận diện: đang bật khi biến của stack (shell > .env) khớp `env`. Tools không ghi biến;
+  # công tắc nằm trong env của stack, đổi ở sample/.env rồi chạy `up`.
   variants:
     bugs-on:
       description: Bật chế độ lỗi cài sẵn; dùng khi đối chứng, test phải rớt ở đúng chỗ

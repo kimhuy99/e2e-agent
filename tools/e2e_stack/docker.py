@@ -50,7 +50,7 @@ class Compose:
 
     def env(self):
         env = dict(os.environ)
-        env.update(self.stack.overrides)
+        env.update(self.stack.dataset_env)
         return env
 
     def call(self, args=(), capture=True, timeout=None, check=True):
